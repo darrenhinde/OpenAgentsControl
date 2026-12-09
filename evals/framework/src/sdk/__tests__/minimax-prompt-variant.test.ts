@@ -35,6 +35,7 @@ describe('MiniMax Prompt Variant', () => {
       const manager = new PromptManager(join(PROMPTS_DIR, '..', '..', '..', '..'));
       expect(manager.readMetadata('core/openagent', 'minimax').recommended_models).toEqual([
         'minimax/MiniMax-M3.1-Flash',
+        'minimax/MiniMax-M4',
         'minimax/MiniMax-M3',
       ]);
       expect(manager.getRecommendedModel('core/openagent', 'minimax')).toBe('minimax/MiniMax-M3.1-Flash');
@@ -53,6 +54,11 @@ describe('MiniMax Prompt Variant', () => {
         pricing_usd_per_million_tokens: { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: null },
       });
       expect(metadata.model_specs[1]).toMatchObject({
+        model_id: 'MiniMax-M4', context_window: 1000000, max_output_tokens: 262144,
+        reasoning_effort: ['low', 'medium', 'high', 'xhigh', 'max'],
+        pricing_usd_per_million_tokens: { input: 0.8, output: 3.1, cache_read: 0.05 },
+      });
+      expect(metadata.model_specs[2]).toMatchObject({
         model_id: 'MiniMax-M3',
         thinking: ['adaptive', 'disabled'],
         pricing_usd_per_million_tokens: { input: 0.3, output: 1.2, cache_read: 0.06 },

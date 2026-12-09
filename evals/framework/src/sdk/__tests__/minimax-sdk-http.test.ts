@@ -52,6 +52,7 @@ describe('MiniMax SDK HTTP boundary', () => {
     ['minimax', 'MiniMax-M2.7'],
     ['minimax', 'MiniMax-M2.7-highspeed'],
     ['minimax', 'saved-custom-model'],
+    ['minimax', 'MiniMax-M4'],
     ['custom-region', 'MiniMax-M3.1-Flash'],
     ['other-provider', 'saved-model'],
   ])('preserves an explicit %s/%s selection', async (providerID, modelID) => {
