@@ -650,7 +650,8 @@
           "patterns",
           "refactoring"
         ],
-        "category": "standard"
+        "category": "standard",
+        "dependencies": []
       }
     ],
     "tools": [
@@ -2173,7 +2174,8 @@
           "development",
           "patterns"
         ],
-        "category": "standard"
+        "category": "standard",
+        "dependencies": []
       },
       {
         "id": "learning-readme",
@@ -2185,7 +2187,8 @@
           "learning",
           "guide"
         ],
-        "category": "standard"
+        "category": "standard",
+        "dependencies": []
       },
       {
         "id": "product-readme",
@@ -2197,7 +2200,8 @@
           "product",
           "guide"
         ],
-        "category": "standard"
+        "category": "standard",
+        "dependencies": []
       },
       {
         "id": "data-readme",
@@ -2209,7 +2213,8 @@
           "data",
           "guide"
         ],
-        "category": "standard"
+        "category": "standard",
+        "dependencies": []
       },
       {
         "id": "context-bundle-template",
@@ -2222,7 +2227,8 @@
           "context",
           "bundle"
         ],
-        "category": "standard"
+        "category": "standard",
+        "dependencies": []
       },
       {
         "id": "external-libraries-workflow",
@@ -2238,7 +2244,6 @@
           "dependencies"
         ],
         "dependencies": [
-          "context:external-libraries-workflow",
           "context:adding-agent-basics",
           "context:adding-skill-basics"
         ],
