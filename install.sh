@@ -358,6 +358,72 @@ get_install_path() {
     echo "${INSTALL_DIR}/${relative_path}"
 }
 
+# Get the flat, name-based install path for an agent or subagent.
+# OpenCode v2 derives a markdown agent's name from its path relative to the
+# config root (agent/<path>.md), so nested source folders such as
+# agent/core/openagent.md surface as "core/openagent" in the switcher and
+# sort by directory. Installing flat as agent/<AgentName>.md keeps the
+# path-derived name (and order) equal to the agent's display name, which is
+# also the frontmatter `name` OpenCode v1 reads.
+get_agent_install_path() {
+    local component_type=$1
+    local component_id=$2
+    local registry_key name
+    registry_key=$(get_registry_key "$component_type")
+    name=$(jq_exec --arg id "$component_id" \
+        ".components.${registry_key}[]? | select(.id == \$id) | .name" \
+        "$TEMP_DIR/registry.json" | head -n 1)
+    # Reject empty or unsafe names (path separators / traversal)
+    case "$name" in
+        ""|"null"|*/*|*..*) name="" ;;
+    esac
+    if [ -n "$name" ]; then
+        echo "${INSTALL_DIR}/agent/${name}.md"
+    else
+        echo "${INSTALL_DIR}/agent/${component_id}.md"
+    fi
+}
+
+# Install path for any component: agents/subagents use the flat name-based
+# layout, everything else mirrors the registry path.
+get_component_install_path() {
+    local component_type=$1
+    local component_id=$2
+    local registry_path=$3
+    case "$component_type" in
+        agent|subagent)
+            get_agent_install_path "$component_type" "$component_id"
+            ;;
+        *)
+            get_install_path "$registry_path"
+            ;;
+    esac
+}
+
+# Move a pre-flat agent install (e.g. agent/core/openagent.md) to the flat
+# name-based path so OpenCode v2 does not expose directory names as agents.
+migrate_legacy_agent_file() {
+    local component_type=$1
+    local component_id=$2
+    local registry_path=$3
+    local legacy_path="${INSTALL_DIR}/${registry_path#.opencode/}"
+    local target_path
+    target_path=$(get_component_install_path "$component_type" "$component_id" "$registry_path")
+
+    [ "$legacy_path" = "$target_path" ] && return 0
+    [ -f "$legacy_path" ] || return 0
+
+    mkdir -p "$(dirname "$target_path")"
+    if [ -f "$target_path" ]; then
+        # Keep the flat file and drop the stale nested duplicate.
+        rm -f "$legacy_path"
+        print_info "Removed legacy nested agent file: ${legacy_path#${INSTALL_DIR}/}"
+    else
+        mv "$legacy_path" "$target_path"
+        print_info "Migrated ${legacy_path#${INSTALL_DIR}/} → agent/$(basename "$target_path")"
+    fi
+}
+
 expand_context_wildcard() {
     local pattern=$1
     local prefix="${pattern%%\**}"
@@ -1027,7 +1093,27 @@ perform_installation() {
     
     # Create base directory only - subdirectories created on-demand when files are installed
     mkdir -p "$INSTALL_DIR"
-    
+
+    # Migrate legacy nested agent files to the flat layout before collision
+    # detection so existing installs are upgraded in place.
+    for comp in "${SELECTED_COMPONENTS[@]}"; do
+        local mtype="${comp%%:*}"
+        local mid="${comp##*:}"
+        case "$mtype" in
+            agent|subagent) ;;
+            *) continue ;;
+        esac
+        local mpath
+        mpath=$(resolve_component_path "$mtype" "$mid")
+        if [ -n "$mpath" ] && [ "$mpath" != "null" ]; then
+            migrate_legacy_agent_file "$mtype" "$mid" "$mpath"
+        fi
+    done
+    # Drop directories left empty by the migration (e.g. agent/core)
+    if [ -d "$INSTALL_DIR/agent" ]; then
+        find "$INSTALL_DIR/agent" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+    fi
+
     # Check for collisions
     local collisions=()
     for comp in "${SELECTED_COMPONENTS[@]}"; do
@@ -1037,10 +1123,10 @@ perform_installation() {
         registry_key=$(get_registry_key "$type")
         local path
         path=$(resolve_component_path "$type" "$id")
-        
+
         if [ -n "$path" ] && [ "$path" != "null" ]; then
             local install_path
-            install_path=$(get_install_path "$path")
+            install_path=$(get_component_install_path "$type" "$id" "$path")
             if [ -f "$install_path" ]; then
                 collisions+=("$install_path")
             fi
@@ -1169,7 +1255,7 @@ perform_installation() {
         else
             # Single file component - original logic
             local dest
-            dest=$(get_install_path "$path")
+            dest=$(get_component_install_path "$type" "$id" "$path")
             
             # Check if file exists before we install (for proper messaging)
             local file_existed=false
