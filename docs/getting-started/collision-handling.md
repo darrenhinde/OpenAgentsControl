@@ -129,13 +129,13 @@ Use when:
 ⚠ Found 8 file collision(s):
 
   Agents (2):
-    .opencode/agent/core/task-manager.md
-    .opencode/agent/core/opencoder.md
+    .opencode/agent/OpenAgent.md
+    .opencode/agent/OpenCoder.md
     
   Subagents (3):
-    .opencode/agent/subagents/reviewer.md
-    .opencode/agent/subagents/tester.md
-    .opencode/agent/subagents/coder-agent.md
+    .opencode/agent/CodeReviewer.md
+    .opencode/agent/TestEngineer.md
+    .opencode/agent/CoderAgent.md
     
   Commands (2):
     .opencode/command/test.md

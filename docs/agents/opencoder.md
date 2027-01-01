@@ -396,7 +396,7 @@ OpenCoder adapts to your language:
 
 ## Configuration
 
-OpenCoder is configured in `.opencode/agent/core/opencoder.md`. Default settings:
+OpenCoder is configured in `.opencode/agent/OpenCoder.md` (installed layout; the source file in this repository is `.opencode/agent/core/opencoder.md`). Default settings:
 
 ```yaml
 temperature: 0.1  # Deterministic, precise

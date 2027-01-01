@@ -57,9 +57,9 @@ test_essential_profile() {
     bash "$REPO_ROOT/install.sh" essential --install-dir="$install_dir" > "$TEST_DIR/essential.log" 2>&1
     
     local expected_files=(
-        "agent/core/openagent.md"
-        "agent/subagents/core/task-manager.md"
-        "agent/subagents/core/documentation.md"
+        "agent/OpenAgent.md"
+        "agent/TaskManager.md"
+        "agent/DocWriter.md"
         "command/context.md"
         "command/clean.md"
         "config/agent-metadata.json"
@@ -90,11 +90,11 @@ test_developer_profile() {
     bash "$REPO_ROOT/install.sh" developer --install-dir="$install_dir" > "$TEST_DIR/developer.log" 2>&1
     
     local expected_files=(
-        "agent/core/openagent.md"
-        "agent/core/opencoder.md"
-        "agent/subagents/code/tester.md"
-        "agent/subagents/code/reviewer.md"
-        "agent/subagents/code/build-agent.md"
+        "agent/OpenAgent.md"
+        "agent/OpenCoder.md"
+        "agent/TestEngineer.md"
+        "agent/CodeReviewer.md"
+        "agent/BuildAgent.md"
         "command/commit.md"
         "command/test.md"
         "config/agent-metadata.json"
@@ -151,7 +151,7 @@ test_custom_install_dir() {
         fail "Custom directory not created"
     fi
     
-    if [ -f "$custom_dir/agent/core/openagent.md" ]; then
+    if [ -f "$custom_dir/agent/OpenAgent.md" ]; then
         pass "Files installed to custom location"
     else
         fail "Files not found in custom location"
@@ -160,21 +160,115 @@ test_custom_install_dir() {
 
 test_skip_existing_files() {
     echo -e "\n${BOLD}Test: Skip Existing Files Strategy${NC}"
-    
+
     local install_dir="$TEST_DIR/skip-test/.opencode"
-    mkdir -p "$install_dir/agent/core"
-    
+    mkdir -p "$install_dir/agent/core" "$install_dir/agent/subagents/core"
+
+    # Legacy nested layout: the installer migrates it to the flat agent path
+    # and then skips the existing file (non-interactive skip strategy).
     echo "CUSTOM CONTENT - DO NOT OVERWRITE" > "$install_dir/agent/core/openagent.md"
-    
+    # Both layouts present: the flat file wins and the stale nested duplicate is removed.
+    echo "STALE LEGACY TASKMANAGER" > "$install_dir/agent/subagents/core/task-manager.md"
+    echo "FLAT TASKMANAGER WINS" > "$install_dir/agent/TaskManager.md"
+
     bash "$REPO_ROOT/install.sh" essential --install-dir="$install_dir" > "$TEST_DIR/skip.log" 2>&1
-    
+
     local content
-    content=$(cat "$install_dir/agent/core/openagent.md")
-    
+    content=$(cat "$install_dir/agent/OpenAgent.md" 2>/dev/null || echo "")
+
     if [[ "$content" == "CUSTOM CONTENT - DO NOT OVERWRITE" ]]; then
         pass "Existing file preserved (skip strategy working)"
     else
         fail "Existing file was overwritten"
+    fi
+
+    if [ ! -f "$install_dir/agent/core/openagent.md" ]; then
+        pass "Legacy nested agent file migrated to flat agent/OpenAgent.md"
+    else
+        fail "Legacy nested agent file still present after migration"
+    fi
+
+    local flat_task
+    flat_task=$(cat "$install_dir/agent/TaskManager.md" 2>/dev/null || echo "")
+    if [[ "$flat_task" == "FLAT TASKMANAGER WINS" ]] && [ ! -f "$install_dir/agent/subagents/core/task-manager.md" ]; then
+        pass "Existing flat agent kept and stale nested duplicate removed"
+    else
+        fail "Duplicate legacy agent file was not de-duplicated"
+    fi
+}
+
+test_flat_agent_names_match_frontmatter() {
+    echo -e "\n${BOLD}Test: Flat Agent File Names Match Frontmatter Names${NC}"
+
+    local install_dir="$TEST_DIR/structure-test/.opencode"
+    local checked=0
+
+    for agent_file in "$install_dir/agent"/*.md; do
+        [ -f "$agent_file" ] || continue
+        local file_name
+        file_name=$(basename "$agent_file" .md)
+        local frontmatter_name
+        frontmatter_name=$(awk 'BEGIN{n=0} /^---$/{n++; next} n==1 && /^name:/{sub(/^name:[[:space:]]*/, ""); gsub(/^"|"$/, ""); print; exit}' "$agent_file")
+        if [ "$file_name" = "$frontmatter_name" ]; then
+            checked=$((checked + 1))
+        else
+            fail "Agent file '$file_name.md' does not match frontmatter name '$frontmatter_name'"
+        fi
+    done
+
+    if [ "$checked" -gt 0 ]; then
+        pass "All $checked flat agent file names match their frontmatter name"
+    else
+        fail "No flat agent files found to verify"
+    fi
+}
+
+test_update_flat_agent_mapping() {
+    echo -e "\n${BOLD}Test: update.sh Migrates and Updates Flat Agent Files${NC}"
+
+    local install_dir="$TEST_DIR/update-test/.opencode"
+    mkdir -p "$install_dir/agent/core" "$install_dir/agent/subagents/utils"
+    echo "OLD OPENAGENT" > "$install_dir/agent/core/openagent.md"
+    echo "OLD IMAGE SPECIALIST" > "$install_dir/agent/subagents/utils/image-specialist.md"
+
+    # Local fixture repo: registry maps display names back to source paths
+    local fixture_repo="$TEST_DIR/update-repo"
+    mkdir -p "$fixture_repo/.opencode/agent/core" "$fixture_repo/.opencode/agent/subagents/utils"
+    cat > "$fixture_repo/registry.json" <<'JSON'
+{
+  "components": {
+    "agents": [
+      {"id": "openagent", "name": "OpenAgent", "path": ".opencode/agent/core/openagent.md"}
+    ],
+    "subagents": [
+      {"id": "image-specialist", "name": "Image Specialist", "path": ".opencode/agent/subagents/utils/image-specialist.md"}
+    ]
+  }
+}
+JSON
+    echo "UPDATED OPENAGENT" > "$fixture_repo/.opencode/agent/core/openagent.md"
+    echo "UPDATED IMAGE SPECIALIST" > "$fixture_repo/.opencode/agent/subagents/utils/image-specialist.md"
+
+    REGISTRY_URL="file://$fixture_repo/registry.json" REPO_URL="file://$fixture_repo" \
+        bash "$REPO_ROOT/update.sh" --install-dir "$install_dir" > "$TEST_DIR/update.log" 2>&1
+
+    if [ -f "$install_dir/agent/OpenAgent.md" ] && [ ! -f "$install_dir/agent/core/openagent.md" ]; then
+        pass "update.sh migrated legacy nested agent to flat path"
+    else
+        fail "update.sh did not migrate legacy nested agent"
+    fi
+
+    if [ -f "$install_dir/agent/Image Specialist.md" ]; then
+        pass "update.sh migrated agent name containing a space"
+    else
+        fail "update.sh did not migrate space-containing agent name"
+    fi
+
+    if grep -q "UPDATED OPENAGENT" "$install_dir/agent/OpenAgent.md" 2>/dev/null \
+        && grep -q "UPDATED IMAGE SPECIALIST" "$install_dir/agent/Image Specialist.md" 2>/dev/null; then
+        pass "update.sh resolved flat agent files back to registry source paths"
+    else
+        fail "update.sh did not update flat agent files from registry source paths"
     fi
 }
 
@@ -185,8 +279,8 @@ test_file_content_validity() {
     
     bash "$REPO_ROOT/install.sh" essential --install-dir="$install_dir" > "$TEST_DIR/content.log" 2>&1
     
-    local agent_file="$install_dir/agent/core/openagent.md"
-    
+    local agent_file="$install_dir/agent/OpenAgent.md"
+
     if [ -f "$agent_file" ]; then
         if grep -q "OpenAgent\|openagent" "$agent_file"; then
             pass "Agent file contains expected content"
@@ -215,13 +309,11 @@ test_directory_structure() {
     
     local expected_dirs=(
         "agent"
-        "agent/core"
-        "agent/subagents"
         "command"
         "context"
         "context/core"
     )
-    
+
     for dir in "${expected_dirs[@]}"; do
         if [ -d "$install_dir/$dir" ]; then
             pass "Directory exists: $dir"
@@ -229,6 +321,16 @@ test_directory_structure() {
             fail "Missing directory: $dir"
         fi
     done
+
+    # OpenCode v2 derives agent names from the markdown path, so agent files
+    # must be flat (agent/<AgentName>.md) with no nested category folders.
+    local nested_agents
+    nested_agents=$(find "$install_dir/agent" -mindepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$nested_agents" -eq 0 ]; then
+        pass "Agents installed flat under agent/ (no nested directories)"
+    else
+        fail "Found $nested_agents nested directory(ies) under agent/"
+    fi
 }
 
 test_registry_consistency() {
@@ -294,6 +396,8 @@ main() {
     test_skip_existing_files
     test_file_content_validity
     test_directory_structure
+    test_flat_agent_names_match_frontmatter
+    test_update_flat_agent_mapping
     test_registry_consistency
     
     echo ""

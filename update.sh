@@ -49,7 +49,8 @@ else
 fi
 
 BRANCH="${OPENCODE_BRANCH:-main}"
-REPO_URL="https://raw.githubusercontent.com/darrenhinde/OpenAgentsControl/${BRANCH}"
+# REPO_URL is overridable so tests can point at a local fixture repo
+REPO_URL="${REPO_URL:-https://raw.githubusercontent.com/darrenhinde/OpenAgentsControl/${BRANCH}}"
 
 # CLI argument for custom install dir (overrides env var)
 CUSTOM_INSTALL_DIR=""
@@ -57,11 +58,17 @@ CUSTOM_INSTALL_DIR=""
 # Track backup files for cleanup on exit
 BACKUP_FILES=()
 
+# Temp copy of registry.json (maps flat agent file names back to source paths)
+REGISTRY_FILE=""
+
 # Clean up any leftover backup files on exit/interrupt
 cleanup_backups() {
     for f in "${BACKUP_FILES[@]}"; do
         [ -f "$f" ] && rm -f "$f"
     done
+    if [ -n "$REGISTRY_FILE" ]; then
+        rm -f "$REGISTRY_FILE"
+    fi
 }
 trap cleanup_backups EXIT INT TERM
 
@@ -197,6 +204,73 @@ resolve_install_dir() {
 # Update Logic
 #############################################################################
 
+fetch_registry() {
+    local registry_url="${REGISTRY_URL:-${REPO_URL}/registry.json}"
+    local tmp
+    tmp="$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/oac-update-registry.$$")"
+
+    if curl -fsSL "$registry_url" -o "$tmp" 2>/dev/null && jq -e '.components' "$tmp" >/dev/null 2>&1; then
+        REGISTRY_FILE="$tmp"
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
+# Map an installed relative path back to its repo-relative source path.
+# Agent files are installed flat as agent/<AgentName>.md (OpenCode v2 derives
+# agent names from the markdown path), so their source path comes from
+# registry.json. All other components mirror the .opencode/ layout.
+source_path_for_relative() {
+    local relative_path="$1"
+    if [[ "$relative_path" == agent/*.md && "$relative_path" != agent/*/* ]] && [ -n "$REGISTRY_FILE" ]; then
+        local agent_name="${relative_path#agent/}"
+        agent_name="${agent_name%.md}"
+        local source_path
+        source_path=$(jq -r --arg name "$agent_name" \
+            '(.components.agents[]?, .components.subagents[]?) | select(.name == $name) | .path' \
+            "$REGISTRY_FILE" 2>/dev/null | head -n 1)
+        if [ -n "$source_path" ] && [ "$source_path" != "null" ]; then
+            echo "$source_path"
+            return 0
+        fi
+    fi
+    echo ".opencode/${relative_path}"
+}
+
+# Move pre-flat nested agent files (e.g. agent/core/openagent.md) to the flat
+# name-based layout used by install.sh so OpenCode v2 does not expose directory
+# names as agent names.
+migrate_legacy_agent_layout() {
+    local install_dir="$1"
+    [ -n "$REGISTRY_FILE" ] || return 0
+    local migrated=0
+
+    while IFS=$'\t' read -r agent_name source_path; do
+        [ -n "$agent_name" ] || continue
+        [ -n "$source_path" ] || continue
+        local legacy_path="${install_dir}/${source_path#.opencode/}"
+        local flat_path="${install_dir}/agent/${agent_name}.md"
+        if [ -f "$legacy_path" ] && [ "$legacy_path" != "$flat_path" ]; then
+            mkdir -p "$(dirname "$flat_path")"
+            if [ -f "$flat_path" ]; then
+                rm -f "$legacy_path"
+            else
+                mv "$legacy_path" "$flat_path"
+                print_info "Migrated ${legacy_path#${install_dir}/} → agent/${agent_name}.md"
+            fi
+            migrated=$((migrated + 1))
+        fi
+    done < <(jq -r '(.components.agents[]?, .components.subagents[]?) | select(.name != null) | [.name, .path] | @tsv' "$REGISTRY_FILE" 2>/dev/null)
+
+    if [ "$migrated" -gt 0 ] && [ -d "${install_dir}/agent" ]; then
+        find "${install_dir}/agent" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+    fi
+    if [ "$migrated" -gt 1 ]; then
+        print_info "Migrated ${migrated} agent files to the flat OpenCode v2 layout"
+    fi
+}
+
 update_component() {
     local path="$1"
     local install_dir="$2"
@@ -208,7 +282,7 @@ update_component() {
         return 1
     fi
 
-    local url="${REPO_URL}/.opencode/${relative_path}"
+    local url="${REPO_URL}/$(source_path_for_relative "$relative_path")"
     local backup="${path}.backup"
 
     cp "$path" "$backup"
@@ -234,6 +308,9 @@ update_all_components() {
     local install_dir="$1"
     local updated=0
     local failed=0
+
+    # Migrate legacy nested agent files to the flat layout before updating
+    migrate_legacy_agent_layout "$install_dir"
 
     # Update markdown files
     while IFS= read -r -d '' file; do
@@ -334,6 +411,15 @@ main() {
     fi
 
     print_info "Updating installation at: ${CYAN}${install_dir}${NC}"
+
+    if command -v jq >/dev/null 2>&1; then
+        if ! fetch_registry; then
+            print_warning "Could not fetch registry.json — flat agent files may not update"
+        fi
+    else
+        print_warning "jq not found — skipping registry lookup (flat agent files may not update)"
+    fi
+
     print_step "Updating components..."
 
     update_all_components "$install_dir"
